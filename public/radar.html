@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; cursor: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+/*
+ * Radar page. The server sends every aircraft as "nm east / nm north of home" plus heading and speed.
+ * Data only changes every ~12 s, so between updates we "dead-reckon": move each dot along its
+ * heading at its ground speed. That makes motion smooth instead of jumping.
+ */
+const POLL_MS = 5000;
+const TRAIL_MAX = 30;           // remembered positions per aircraft
+const SWEEP_SECONDS = 6;        // one full rotation of the sweep line
+const INK = '70,255,120';       // phosphor green, like a real radar scope
+const HI = '255,176,0';         // amber, matches the display's warning colour
+
+const MINI = /[?&]mini/.test(location.search);   // small corner version: no ring labels, only the featured plane is labelled
+if (MINI) document.body.style.background = 'transparent';
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize); resize();
+
+let radiusNm = 30;
+let feedProblem = false;
+let tracks = new Map();   // hex -> { e, n, track, gsKt, callsign, altFt, at, trail: [[e,n],...] }
+
+function ingest(list, nowMs) {
+  const seen = new Set();
+  for (const a of list) {
+    seen.add(a.hex);
+    let t = tracks.get(a.hex);
+    if (!t) { t = { trail: [] }; tracks.set(a.hex, t); }
+    // the trail only grows when the real position changed, not every animation frame
+    const last = t.trail[t.trail.length - 1];
+    if (!last || last[0] !== a.e || last[1] !== a.n) {
+      t.trail.push([a.e, a.n]);
+      if (t.trail.length > TRAIL_MAX) t.trail.shift();
+    }
+    Object.assign(t, { e: a.e, n: a.n, track: a.track, gsKt: a.gsKt, callsign: a.callsign, altFt: a.altFt, at: nowMs });
+  }
+  for (const hex of tracks.keys()) if (!seen.has(hex)) tracks.delete(hex);
+}
+
+function positionNow(t, nowMs) {
+  if (t.track == null || !t.gsKt) return [t.e, t.n];
+  const hours = Math.max(0, Math.min((nowMs - t.at) / 3600000, 40 / 3600)); // never extrapolate more than 40 s
+  const d = t.gsKt * hours, r = (t.track * Math.PI) / 180;
+  return [t.e + Math.sin(r) * d, t.n + Math.cos(r) * d];
+}
+
+let featured = null;      // hex of the aircraft to highlight
+let pinned;              // set by the main page (via postMessage) to the aircraft it is showing; undefined when standalone
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || !('featuredHex' in e.data)) return;
+  pinned = e.data.featuredHex;   // a hex string, or null when the main page has nothing to show
+  featured = pinned;
+});
+
+function frame() {
+  const nowMs = Date.now();               // same clock as the data timestamps (rAF's own clock is different)
+  const cx = W / 2, cy = H / 2;
+  const R = Math.min(W, H) * (MINI ? 0.48 : 0.46);   // pixels for the outer ring
+  const px = R / radiusNm;                    // pixels per nautical mile
+  ctx.clearRect(0, 0, W, H);
+
+  // range rings every 10 miles, labelled on the right-hand side of the crosshair
+  ctx.lineWidth = MINI ? 1.6 : 1;
+  const RING = MINI ? 0.45 : 0.3, GRID = MINI ? 0.32 : 0.2, CROSS = MINI ? 0.28 : 0.14;
+  ctx.font = `${Math.max(11, R * 0.04)}px ui-monospace, "DejaVu Sans Mono", monospace`;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  if (MINI) ctx.font = `${Math.max(11, R * 0.07)}px ui-monospace, "DejaVu Sans Mono", monospace`;
+  const radiusMi = radiusNm * 1.15078;
+  ctx.strokeStyle = `rgba(${INK},${RING})`;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();   // outer edge
+  for (let mi = 10; mi < radiusMi - 1; mi += 10) {
+    const rr = (mi / 1.15078) * px;
+    ctx.strokeStyle = `rgba(${INK},${GRID})`;
+    ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = `rgba(${INK},${MINI ? 0.7 : 0.4})`;
+    ctx.fillText(MINI ? String(mi) : `${mi} mi`, cx + rr + 3, cy - 3);   // corner version: bare numbers, the caption says "mi"
+  }
+  ctx.strokeStyle = `rgba(${INK},${CROSS})`;
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  ctx.fillStyle = `rgba(${INK},0.55)`; ctx.textAlign = 'center';
+  if (!MINI) {
+    ctx.textBaseline = 'bottom'; ctx.fillText('N', cx, cy - R - 6);
+    ctx.textBaseline = 'top'; ctx.fillText('S', cx, cy + R + 6);
+  }
+
+  // caption: how far out the outer ring is (sits in the empty corner, outside the circle)
+  ctx.fillStyle = `rgba(${INK},${MINI ? 0.75 : 0.5})`;
+  ctx.font = `${Math.max(11, R * (MINI ? 0.07 : 0.04))}px ui-monospace, "DejaVu Sans Mono", monospace`;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  ctx.fillText(`range ${Math.round(radiusMi)} mi`, 8, H - 8);
+
+  // sweep: a rotating line with a fading wedge behind it (purely cosmetic)
+  const ang = ((nowMs / 1000) % SWEEP_SECONDS) / SWEEP_SECONDS * Math.PI * 2 - Math.PI / 2;
+  const wedge = Math.PI / 5;
+  for (let i = 0; i < 24; i++) {
+    const a1 = ang - (wedge * i) / 24, a0 = ang - (wedge * (i + 1)) / 24;
+    ctx.fillStyle = `rgba(${INK},${0.07 * (1 - i / 24)})`;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a0, a1); ctx.closePath(); ctx.fill();
+  }
+  ctx.strokeStyle = `rgba(${INK},${MINI ? 0.8 : 0.5})`;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R); ctx.stroke();
+
+  // home marker
+  ctx.fillStyle = `rgba(${INK},0.9)`;
+  ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, R * (MINI ? 0.025 : 0.012)), 0, Math.PI * 2); ctx.fill();
+
+  // aircraft
+  for (const [hex, t] of tracks) {
+    const [e, n] = positionNow(t, nowMs);
+    const x = cx + e * px, y = cy - n * px;     // screen y grows downward, north is up
+    const hi = hex === featured;
+    const col = hi ? HI : INK;
+
+    // trail, older points fainter
+    for (let i = 1; i < t.trail.length; i++) {
+      const [e0, n0] = t.trail[i - 1], [e1, n1] = t.trail[i];
+      ctx.lineWidth = MINI ? 1.6 : 1; ctx.strokeStyle = `rgba(${col},${(MINI ? 0.8 : 0.5) * (i / t.trail.length)})`;
+      ctx.beginPath(); ctx.moveTo(cx + e0 * px, cy - n0 * px); ctx.lineTo(cx + e1 * px, cy - n1 * px); ctx.stroke();
+    }
+    if (t.trail.length) {
+      const [le, ln] = t.trail[t.trail.length - 1];
+      ctx.strokeStyle = `rgba(${col},0.5)`;
+      ctx.beginPath(); ctx.moveTo(cx + le * px, cy - ln * px); ctx.lineTo(x, y); ctx.stroke();
+    }
+
+    // little arrow-plane pointing along the heading
+    const s = MINI ? Math.max(8, R * 0.075) : Math.max(6, R * 0.03);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(((t.track || 0) * Math.PI) / 180);
+    ctx.fillStyle = `rgba(${col},0.95)`;
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.6, s * 0.8); ctx.lineTo(0, s * 0.4); ctx.lineTo(-s * 0.6, s * 0.8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    // label: callsign and altitude in hundreds of feet ("FL" above 18,000)
+    const alt = t.altFt == null ? '' : t.altFt >= 18000 ? ` FL${Math.round(t.altFt / 100)}` : ` ${(t.altFt / 1000).toFixed(1)}k`;
+    if (MINI && !hi) continue;                  // corner version: label only the plane the main display shows
+    ctx.fillStyle = `rgba(${col},${hi ? 1 : 0.75})`;
+    const flip = MINI && x > cx;                 // corner version: labels on the right half go to the left so they stay inside the panel
+    ctx.textAlign = flip ? 'right' : 'left'; ctx.textBaseline = 'middle';
+    ctx.font = `${MINI ? 'bold ' : ''}${Math.max(11, R * (MINI ? 0.085 : 0.04))}px ui-monospace, "DejaVu Sans Mono", monospace`;
+    ctx.fillText((t.callsign || hex.toUpperCase()) + alt, flip ? x - s - 4 : x + s + 4, y);
+  }
+
+  if (feedProblem) {
+    ctx.fillStyle = `rgb(${HI})`; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+    ctx.fillText('feed offline', W - 16, H - 12);
+  }
+  requestAnimationFrame(frame);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/aircraft', { cache: 'no-store' });
+    const s = await res.json();
+    radiusNm = s.radarRadiusNm || radiusNm;
+    featured = pinned !== undefined ? pinned : (s.aircraft && s.aircraft[0] ? s.aircraft[0].hex : null);   // standalone: highlight the closest
+    ingest(s.radar || [], Date.now());
+    feedProblem = Boolean(s.error);
+  } catch { feedProblem = true; }
+}
+setInterval(refresh, POLL_MS);
+refresh();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

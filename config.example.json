@@ -1,0 +1,13 @@
+{
+  "source": "adsb.lol",
+  "lat": 35.877,
+  "lon": -78.787,
+  "radiusNm": 40,
+  "radarRadiusNm": 50,
+  "pollSeconds": 12,
+  "port": 8080,
+  "minAltFt": 500,
+  "maxAircraft": 5,
+  "debug": false,
+  "mockSpeedup": 30
+}

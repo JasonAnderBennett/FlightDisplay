@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overhead</title>
+<style>
+  /* Everything is sized in vh/vw, so the same page fits a 720p TV and a 1080p monitor. */
+  :root { --fg: #f4f1e8; --dim: #8a877d; --warn: #ffb000; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; background: #000; color: var(--fg); overflow: hidden; cursor: none;
+    font-family: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  }
+
+  #stage {
+    position: fixed; inset: 0; padding: 6vh 7vw 32vh;
+    display: grid; grid-template-columns: 42vh 1fr; column-gap: 6vh; align-items: center;
+  }
+  #logo { transition: opacity .35s ease; }
+  #stage.fading #logo { opacity: 0; }
+
+  /* Split-flap text: every character sits on its own dark tile with a hairline across the middle. */
+  .flap { white-space: nowrap; }
+  .fl { display: inline-block; box-sizing: border-box; width: 1ch; text-align: center; position: relative;
+        background: #161616; box-shadow: inset -.03em 0 0 #000; border-radius: .05em; }
+  .fl::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: .028em;
+               background: #000; transform: translateY(-50%); }
+  .fl.sp { background: none; box-shadow: none; }
+  .fl.sp::after { display: none; }
+
+  #logo { width: 42vh; height: 42vh; display: flex; align-items: center; justify-content: center; }
+  #logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .badge {
+    width: 100%; height: 100%; border-radius: 4vh; display: flex; align-items: center;
+    justify-content: center; font-weight: 700; font-size: 10vh; letter-spacing: .02em;
+  }
+
+  /* Side-view outline of the aircraft in its own band along the bottom right, so it never touches the text. */
+  #plane { position: fixed; right: 7vw; bottom: 8vh; width: 42vw; color: var(--fg);
+           pointer-events: none; z-index: 0; transition: opacity .35s ease; }
+  #plane svg, #plane img { display: block; width: 100%; height: auto; }
+
+  /* Small live radar in the top-right corner (the same page as /radar.html, in mini mode). */
+  #radar { position: fixed; top: 3vh; right: 2vw; width: 42vh; height: 42vh; border: 0;
+           pointer-events: none; z-index: 0; background: transparent; }
+
+  #info { min-width: 0; display: flex; flex-direction: column; gap: 2.2vh; }
+  #callsign { font-size: 14vh; font-weight: 700; line-height: 1; letter-spacing: .02em; }
+  #airline  { font-size: 4vh; color: var(--dim); min-height: 4.4vh; }
+  #route    { font-size: 12vh; font-weight: 700; line-height: 1.05; white-space: nowrap; }
+  #route.dim { color: var(--dim); }
+  #route.msg { font-size: 7vh; font-weight: 400; }   /* "Route unavailable" is a message, not a headline */
+  #cities   { font-size: 3.8vh; color: var(--dim); min-height: 4.2vh; }
+  #type     { font-size: 7vh; margin-top: 1vh; }
+  #stats    { font-size: 4.6vh; color: var(--dim); min-height: 5vh; white-space: nowrap; letter-spacing: .02em; }
+
+  #footer {
+    position: fixed; left: 7vw; right: 7vw; bottom: 4vh; display: flex;
+    justify-content: space-between; align-items: center; font-size: 2.8vh; color: var(--dim);
+  }
+  #dots { display: flex; gap: 1.2vh; }
+  .dot { width: 1.4vh; height: 1.4vh; border-radius: 50%; background: #333; }
+  .dot.on { background: var(--fg); }
+  #status.warn { color: var(--warn); }
+
+  #idle { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+          justify-content: center; gap: 2vh; }
+  #idle .big { font-size: 9vh; font-weight: 700; }
+  #idle .small { font-size: 3.6vh; color: var(--dim); }
+
+  /* Monitor turned sideways (portrait): stack logo above text, size by width instead. */
+  @media (orientation: portrait) {
+    #stage { grid-template-columns: 1fr; row-gap: 5vw; padding: 8vw 8vw 52vw; align-content: center; justify-items: start; }
+    #plane { width: 84vw; right: 8vw; bottom: 9vh; }
+    #radar { top: 2.5vh; right: 3vw; width: 36vw; height: 36vw; }
+    #logo { width: 55vw; height: 55vw; }
+    #callsign { font-size: 14vw; }
+    #airline { font-size: 4.5vw; }
+    #route { font-size: 13vw; }
+    #route.msg { font-size: 8vw; }
+    #cities { font-size: 4vw; }
+    #type { font-size: 7vw; }
+    #stats { font-size: 3.4vw; }
+    #footer { font-size: 3.4vw; }
+    #idle .big { font-size: 11vw; }
+    #idle .small { font-size: 4.2vw; }
+  }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="logo"></div>
+    <div id="info">
+      <div id="callsign"></div>
+      <div id="airline"></div>
+      <div id="route"></div>
+      <div id="cities"></div>
+      <div id="type"></div>
+      <div id="stats"></div>
+    </div>
+  </div>
+
+  <div id="plane"></div>
+  <iframe id="radar" src="radar.html?mini=1" title="radar" scrolling="no" tabindex="-1"></iframe>
+
+  <div id="idle">
+    <div class="big">Watching the sky</div>
+    <div class="small" id="idleNote"></div>
+  </div>
+
+  <div id="footer"><div id="dots"></div><div id="status"></div></div>
+
+<script src="shapes.js"></script>
+<script>
+'use strict';
+const POLL_MS = 5000;     // how often this page asks the local server (cheap: it's just a cache)
+const ROTATE_MS = 9000;   // how long each aircraft stays up when several are nearby
+
+const $ = (id) => document.getElementById(id);
+let aircraft = [];
+let shownKey = null;
+let idx = 0;
+let radiusMi = 0;
+let feedProblem = false;
+
+// ---- logos: try /logos/UAL.png, .svg, .jpg; fall back to a colored code badge ----
+function hueFor(code) {
+  let h = 0;
+  for (const ch of code) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return h;
+}
+function badge(text, hue) {
+  const d = document.createElement('div');
+  d.className = 'badge';
+  d.textContent = text;
+  d.style.background = `hsl(${hue}, 55%, 32%)`;
+  return d;
+}
+// Generic placeholder for private or unidentified flights (a plain plane, not any brand's mark).
+const PLANE_SVG = '<svg viewBox="0 0 24 24" width="55%" height="55%" fill="currentColor" aria-hidden="true">' +
+  '<path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>';
+function planeBadge() {
+  const d = document.createElement('div');
+  d.className = 'badge';
+  d.style.background = 'hsl(215, 22%, 24%)';
+  d.style.color = '#c9d3df';
+  d.innerHTML = PLANE_SVG; // fixed markup above, no outside data
+  return d;
+}
+// Same idea for helicopters (flagged by the server from the feed's own category).
+const HELI_SVG = '<svg viewBox="0 0 24 24" width="62%" height="62%" fill="currentColor" aria-hidden="true">' +
+  '<rect x="2" y="3.6" width="20" height="1.6" rx=".8"/><rect x="11.2" y="5" width="1.6" height="2.6"/>' +
+  '<ellipse cx="10" cy="11.2" rx="6.2" ry="3.7"/><rect x="14" y="10.1" width="8" height="1.7" rx=".85"/>' +
+  '<rect x="20.4" y="6.8" width="1.8" height="5.2" rx=".9"/>' +
+  '<rect x="4.2" y="16.6" width="12" height="1.4" rx=".7"/><rect x="6.6" y="14.4" width="1.4" height="2.4"/>' +
+  '<rect x="12" y="14.4" width="1.4" height="2.4"/></svg>';
+function showPlane(box, heli) {
+  const b = planeBadge();
+  if (heli) b.innerHTML = HELI_SVG; // fixed markup above, no outside data
+  box.replaceChildren(b);
+  if (!$('airline').textContent) flap($('airline'), heli ? 'Helicopter' : 'Private or unscheduled');
+}
+function setLogo(code, isPrivate, heli) {
+  const box = $('logo');
+  box.replaceChildren();
+  if (!code) { showPlane(box, heli); return; } // no airline prefix: plane (or helicopter) placeholder
+  const exts = ['png', 'svg', 'jpg'];
+  let i = 0;
+  const img = new Image();
+  img.alt = code;
+  img.onerror = () => {
+    i += 1;
+    if (i < exts.length) img.src = `/logos/${code}.${exts[i]}`;
+    // No logo file: a flight with no route is most likely private/charter, so show the plane;
+    // a flight with a route is a real airline we just lack a logo for, so show its code.
+    else if (isPrivate) showPlane(box, heli);
+    else box.replaceChildren(badge(code, hueFor(code)));
+  };
+  // Small PNGs (about 90px) are scaled up to fill the logo box so they are readable from across a room.
+  img.onload = () => {
+    if (i === 0 && img.naturalWidth < 300) {
+      const w = box.clientWidth; // fill the logo box; the source is small, so keep it to flat-color logos
+      img.style.width = w + 'px';
+      img.style.height = 'auto';
+      img.style.maxHeight = '100%';
+      // These are mostly dark-on-transparent wordmarks, so give them a light tile to sit on.
+      img.style.background = '#f2f4f7';
+      img.style.borderRadius = '2vh';
+      img.style.padding = '1.2vh';
+      img.style.boxSizing = 'border-box';
+    }
+  };
+  img.src = `/logos/${code}.${exts[0]}`;
+  box.appendChild(img);
+}
+
+// Shrink text that is too wide for its box (an 8-character callsign, a 4-letter airport code).
+function fit(el) {
+  el.style.fontSize = '';
+  let size = parseFloat(getComputedStyle(el).fontSize);
+  while (el.scrollWidth > el.clientWidth && size > 12) {
+    size *= 0.93;
+    el.style.fontSize = size + 'px';
+  }
+}
+
+// ---- split-flap text: each character spins through random characters, then settles on the real one ----
+const FLAP_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+function flap(el, text, extraClass) {
+  const token = (el._flapToken = (el._flapToken || 0) + 1);   // a newer flap on this element cancels the old one
+  el.className = extraClass || '';
+  if (!text) { el.textContent = ''; return; }
+  el.classList.add('flap');
+  el.textContent = text;
+  fit(el);                                                    // size to the FINAL text before the tiles appear
+  const cells = [...text].map((ch) => {
+    const c = document.createElement('span');
+    c.className = ch === ' ' ? 'fl sp' : 'fl';
+    c.textContent = ch === ' ' ? '\u00a0' : '';
+    return c;
+  });
+  el.replaceChildren(...cells);
+  cells.forEach((c, i) => {
+    if (c.classList.contains('sp')) return;
+    const target = text[i];
+    const steps = 4 + (i % 4);
+    let n = 0;
+    const tick = () => {
+      if (el._flapToken !== token) return;
+      n += 1;
+      c.textContent = n >= steps ? target : FLAP_CHARS[Math.floor(Math.random() * FLAP_CHARS.length)];
+      c.animate([{ transform: 'scaleY(.1)' }, { transform: 'scaleY(1)' }], { duration: 110, easing: 'ease-out' });
+      if (n < steps) setTimeout(tick, 70);
+    };
+    setTimeout(tick, Math.min(i * 40, 700));
+  });
+}
+
+// ---- drawing one aircraft (textContent only: the data comes from outside, never innerHTML) ----
+function drawText(ac) {
+  flap($('callsign'), ac.callsign);
+  flap($('airline'), ac.airlineName || '');
+  if (ac.route) {
+    const mark = ac.route.unverified ? ' ?' : '';
+    flap($('route'), `${ac.route.origin.iata} → ${ac.route.destination.iata}${mark}`, ac.route.unverified ? 'dim' : '');
+    flap($('cities'), `${ac.route.origin.city} to ${ac.route.destination.city}`);
+  } else {
+    flap($('route'), ac.airlineCode ? 'Route unavailable' : 'No route data', 'dim msg');
+    flap($('cities'), '');
+  }
+  flap($('type'), ac.type || '');
+  flap($('stats'), statsLine(ac));
+}
+// "12,400 ft  ·  410 mph  ·  heading NE" (altitude, ground speed, direction of travel)
+const COMPASS = ['N','NE','E','SE','S','SW','W','NW'];
+function statsLine(ac) {
+  const parts = [];
+  if (ac.onGround) parts.push('on the ground');
+  else if (typeof ac.altFt === 'number') parts.push(Math.round(ac.altFt / 100) * 100 >= 1000 ? (Math.round(ac.altFt / 100) * 100).toLocaleString('en-US') + ' ft' : Math.round(ac.altFt) + ' ft');
+  if (typeof ac.gsKt === 'number') parts.push(Math.round(ac.gsKt * 1.15078) + ' mph');
+  if (typeof ac.track === 'number') parts.push('heading ' + COMPASS[Math.round(ac.track / 45) % 8]);
+  return parts.join('  \u00b7  ');
+}
+function drawVisuals(ac) {
+  setLogo(ac.airlineCode, !ac.route, ac.isHelicopter); // may fill in the airline line if it shows the plane placeholder
+  drawAircraft($('plane'), ac.typeCode); // drawing file if there is one, else the drawn outline
+}
+
+// Tell the corner radar which aircraft is on the board so it can highlight the same one.
+function tellRadar(hex) {
+  lastRadarHex = hex;
+  const f = $('radar');
+  if (f && f.contentWindow) f.contentWindow.postMessage({ featuredHex: hex }, location.origin);
+}
+let lastRadarHex = null;
+$('radar').addEventListener('load', () => tellRadar(lastRadarHex));
+
+function render() {
+  const idle = $('idle'), stage = $('stage');
+  $('status').textContent = feedProblem ? 'feed offline' : `${aircraft.length} nearby`;
+  $('status').className = feedProblem ? 'warn' : '';
+
+  if (!aircraft.length) {
+    stage.style.display = 'none';
+    $('plane').replaceChildren();
+    idle.style.display = 'flex';
+    $('idleNote').textContent = `No aircraft within ${radiusMi} miles`;
+    $('dots').replaceChildren();
+    shownKey = null;
+    tellRadar(null);
+    return;
+  }
+  idle.style.display = 'none';
+  stage.style.display = 'grid';
+
+  idx = idx % aircraft.length;
+  const ac = aircraft[idx];
+  tellRadar(ac.hex);
+  const key = ac.hex + '|' + (ac.route ? ac.route.origin.iata + ac.route.destination.iata + ac.route.unverified : '-');
+
+  if (key !== shownKey) {                 // only redraw (and fade) when something changed
+    shownKey = key;
+    stage.classList.add('fading');         // logo and drawing fade out while the text flips
+    $('plane').style.opacity = 0;
+    drawText(ac);
+    setTimeout(() => { drawVisuals(ac); stage.classList.remove('fading'); $('plane').style.opacity = ''; }, 350);
+  }
+  $('dots').replaceChildren(...aircraft.map((_, i) => {
+    const d = document.createElement('div');
+    d.className = 'dot' + (i === idx ? ' on' : '');
+    return d;
+  }));
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/aircraft', { cache: 'no-store' });
+    const s = await res.json();
+    aircraft = s.aircraft || [];
+    radiusMi = s.radiusMi || 0;
+    feedProblem = Boolean(s.error);
+  } catch {
+    feedProblem = true; // local server unreachable: keep showing what we have
+  }
+  render();
+}
+
+setInterval(refresh, POLL_MS);
+setInterval(() => { if (aircraft.length > 1) { idx += 1; render(); } }, ROTATE_MS);
+refresh();
+</script>
+</body>
+</html>
