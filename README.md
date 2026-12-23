@@ -131,6 +131,16 @@ pattern in `PLANE_KINDS`. To go back to the version without outlines, unzip
   (HELI_TYPES in server.js) as a backup. The display then shows a helicopter icon and the label "Helicopter"
   instead of the airplane. Unknown helicopter types can be added to HELI_TYPES and TYPE_NAMES.
 
+## Roadmap
+
+- Specific flight tracking: enter a callsign, flight number or tail number and the display highlights that aircraft when it comes into range, with a note of when it was last seen.
+- Settings menu on a local web page (for example flightpi.local:8080/settings), protected by a PIN so only someone on the same Wi-Fi who knows it can change anything.
+  - Plain language throughout, written for someone who has never used a Raspberry Pi. No technical terms in labels, buttons or messages. Each setting has one short sentence saying what it does.
+  - "Where are you?": pick a town or ZIP code and how far to look, stored at town level only.
+  - "Turn off" and "Restart" buttons, each with an "Are you sure?" confirmation.
+  - "Wi-Fi": pick a network from a list and type the password. The page says "Connected" or "Couldn't connect, check the password" and goes back to the old network if the new one fails.
+  - "Night screen": choose when the screen dims and how dim it gets.
+  - Large text, big buttons, and a layout that works on a phone.
 ---
 
 ## Credits, trademarks, and non-commercial use
