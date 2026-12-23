@@ -28,6 +28,7 @@ const config = Object.assign(
     maxAircraft: 5,
     debug: false,
     mockSpeedup: 30,
+    nightMode: null, // e.g. { "start": "23:00", "end": "06:00" } = screen goes black overnight (Pi's local time)
   },
   (() => {
     try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); }
@@ -111,6 +112,22 @@ const HELI_TYPES = new Set([
 ]);
 const isHelicopter = (a) => a.category === 'A7' || HELI_TYPES.has(a.typeCode);
 
+// Business jets, by ICAO type code prefix (Gulfstream, Challenger, Citation, Learjet, Falcon, Hawker, Phenom/Praetor, etc.).
+// Used only to pick a badge for flights with no airline logo, so a miss just falls back to the general private badge.
+const BIZJET_RE = /^(GLF|GL[0-9]|GLEX|GALX|CL30|CL35|CL60|CL64|C25|C51|C52|C55|C56|C68|C70|C75|H25|E50|E55|E54|FA[0-9]|LJ[0-9]|ASTR|G150|G280|SF50|PRM1|HDJT|BE40|EA50|MU30|WW24|F900|SBR1)/;
+
+// Which badge a flight gets when it has no airline logo: helicopter, military, private jet, or general private plane.
+// dbFlags bit 1 is the feed's own "military" marker (from the aircraft database the feeds use).
+// Well-known US military callsign prefixes (Air Mobility "Reach", Special Air Mission, Navy/Army logistics, aeromedical).
+// A backup for when the feed's own military flag is missing.
+const MIL_CALLSIGN_RE = /^(RCH|SAM|SPAR|CNV|PAT|EVAC|NAVY|ARMY)\d/;
+function flightKind(a) {
+  if (isHelicopter(a)) return 'heli';
+  if ((typeof a.dbFlags === 'number' && (a.dbFlags & 1)) || MIL_CALLSIGN_RE.test(a.callsign || '')) return 'mil';
+  if (a.typeCode && BIZJET_RE.test(a.typeCode)) return 'jet';
+  return 'ga';
+}
+
 function friendlyType(ac) {
   if (ac.typeCode && TYPE_NAMES[ac.typeCode]) return TYPE_NAMES[ac.typeCode];
   return ac.desc || ac.typeCode || null;
@@ -156,6 +173,7 @@ function normalize(a) {
     reg: a.r || null,
     typeCode: a.t || null,
     category: a.category || null, // emitter category; A7 means rotorcraft
+    dbFlags: typeof a.dbFlags === 'number' ? a.dbFlags : 0, // bit 1 = military
     desc: a.desc || null,
     lat: a.lat,
     lon: a.lon,
@@ -240,7 +258,86 @@ const state = {
   aircraft: [],
   radarRadiusNm: config.radarRadiusNm,
   radar: [], // every airborne aircraft in the radar circle, as east/north nm from home
+  today: { count: 0, airlines: 0, private: 0, topAirline: null, topCount: 0 }, // daily tally, see below
+  last: null, // the most recent aircraft that was close enough to show
+  night: config.nightMode && config.nightMode.start && config.nightMode.end ? config.nightMode : null,
 };
+
+// ---------------------------------------------------------- daily tally -----
+// Counts each distinct aircraft once per day (by its hex id) and remembers which airline was seen most.
+// Saved to data/stats.json so a restart or the nightly reboot doesn't reset the day's count.
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const STATS_FILE = path.join(DATA_DIR, 'stats.json');
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; // the Pi's local date
+};
+const freshTally = () => ({ day: dayKey(), seen: {}, named: {}, airlines: {}, span: {}, last: null });
+let tally = freshTally();
+let tallyDirty = false;
+try {
+  const saved = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8'));
+  if (saved && saved.day === dayKey()) tally = Object.assign(freshTally(), saved);
+} catch {
+  // no saved file yet (first run) or unreadable: start the day fresh
+}
+
+function saveTally() {
+  if (!tallyDirty) return;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = STATS_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(tally));
+    fs.renameSync(tmp, STATS_FILE); // write-then-rename so a power cut can't leave half a file
+    tallyDirty = false;
+  } catch (err) {
+    console.warn(`could not save daily tally: ${err.message}`);
+  }
+}
+setInterval(saveTally, 5 * 60 * 1000); // every 5 minutes is plenty, and kind to the SD card
+process.on('SIGTERM', () => { saveTally(); process.exit(0); }); // systemctl restart / stop
+
+const SAME_VISIT_MS = 15 * 60 * 1000; // a plane missing for longer than this counts as a new visit, not the same one
+function recordSeen(inRange, shown) {
+  if (tally.day !== dayKey()) { tally = freshTally(); tallyDirty = true; } // new day
+  const now = Date.now();
+  for (const a of inRange) {
+    if (!tally.seen[a.hex]) { tally.seen[a.hex] = airlineCodeOf(a.callsign) ? 'a' : 'p'; tallyDirty = true; }
+    // how long this plane has been continuously inside the circle (small planes doing laps can stay for hours)
+    const sp = tally.span[a.hex];
+    if (!sp || now - sp.to > SAME_VISIT_MS) tally.span[a.hex] = { from: now, to: now };
+    else sp.to = now;
+  }
+  for (const a of shown) {
+    const sp = tally.span[a.hex];
+    a.inAreaMin = sp ? Math.round((now - sp.from) / 60000) : 0;
+  }
+  for (const a of shown) { // only these have had their airline name looked up
+    if (a.airlineName && !tally.named[a.hex]) {
+      tally.named[a.hex] = 1;
+      tally.airlines[a.airlineName] = (tally.airlines[a.airlineName] || 0) + 1;
+      tallyDirty = true;
+    }
+  }
+  if (shown.length) { // remember the closest one, with the time, for the "last overhead" line on the quiet screen
+    const c = shown[0];
+    tally.last = { hex: c.hex, callsign: c.callsign, type: c.type, airlineName: c.airlineName, at: Date.now() };
+    tallyDirty = true;
+  }
+  const kinds = Object.values(tally.seen);
+  let top = null, topCount = 0;
+  for (const [name, n] of Object.entries(tally.airlines)) if (n > topCount) { top = name; topCount = n; }
+  state.today = {
+    count: kinds.length,
+    airlines: kinds.filter((k) => k === 'a').length,
+    private: kinds.filter((k) => k === 'p').length,
+    topAirline: top,
+    topCount,
+  };
+  state.last = tally.last;
+}
+if (tally.last) state.last = tally.last;
 
 async function poll() {
   try {
@@ -268,11 +365,11 @@ async function poll() {
         n: Math.round((a.lat - config.lat) * nmPerDegLat * 100) / 100,
       }));
 
-    const nearby = positioned
+    const inRange = positioned
       .filter((a) => a.callsign && (a.altFt === null || a.altFt >= config.minAltFt))
       .filter((a) => a.distNm <= config.radiusNm)
-      .sort((a, b) => a.distNm - b.distNm)
-      .slice(0, config.maxAircraft);
+      .sort((a, b) => a.distNm - b.distNm);
+    const nearby = inRange.slice(0, config.maxAircraft);
 
     const out = [];
     for (const a of nearby) {
@@ -286,12 +383,14 @@ async function poll() {
         type: friendlyType(a),
         typeCode: a.typeCode,
         isHelicopter: isHelicopter(a),
+        kind: flightKind(a), // 'ga' | 'jet' | 'heli' | 'mil': picks the badge when there is no airline logo
         reg: a.reg,
         altFt: a.altFt,
         gsKt: a.gsKt,
         track: a.track,
         onGround: a.onGround,
         distMi: Math.round(a.distNm * 1.15078 * 10) / 10,
+        bearing: Math.round(bearingDeg(config.lat, config.lon, a.lat, a.lon)), // compass direction from home to the plane
         route: route
           ? {
               origin: { iata: route.origin.iata, city: route.origin.city },
@@ -302,6 +401,7 @@ async function poll() {
       });
     }
     state.aircraft = out;
+    recordSeen(inRange, out);
     state.updatedAt = new Date().toISOString();
     state.error = null;
   } catch (err) {

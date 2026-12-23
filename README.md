@@ -97,6 +97,9 @@ Then `sudo systemctl enable --now flight-display`. `Restart=always` brings it ba
 
 **Overnight**: a smart plug on a schedule for the monitor or TV, as we discussed. Keep the Pi on its own outlet.
 
+> Running it as an unattended appliance (service, kiosk, hidden pointer, night mode, nightly restart, remote access)
+> is covered in [docs/SETUP.md](docs/SETUP.md).
+
 ## 8. Known weak points
 
 - Routes come from a community database. Expect gaps, especially for regional, cargo and charter flights, and an occasional wrong destination.

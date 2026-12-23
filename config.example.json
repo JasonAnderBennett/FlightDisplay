@@ -9,5 +9,11 @@
   "minAltFt": 500,
   "maxAircraft": 5,
   "debug": false,
-  "mockSpeedup": 30
+  "mockSpeedup": 30,
+  "nightMode": {
+    "start": "23:00",
+    "end": "06:00",
+    "style": "dim",
+    "brightness": 0.3
+  }
 }

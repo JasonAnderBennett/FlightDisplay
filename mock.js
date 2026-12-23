@@ -29,6 +29,12 @@ const FLEET = [
   { hex: 'ade345', flight: 'FDX1234', r: 'N123FE', t: 'B763', alt: 28000, gs: 460, heading: 300, perp: 5, phase: 40 },
   // helicopter: category A7, no airline, no route lookup
   { hex: 'a77777', flight: 'N145LF', r: 'N145LF', t: 'EC45', category: 'A7', alt: 1800, gs: 120, heading: 150, perp: 4, phase: 15 },
+  // private jet: business-jet type code, tail-number callsign (gets the private jet badge)
+  { hex: 'a5e5e5', flight: 'N828QS', r: 'N828QS', t: 'GLF5', alt: 41000, gs: 490, heading: 75, perp: -4, phase: 25 },
+  // military: the feed's database flag marks it (gets the military badge)
+  { hex: 'ae0001', flight: 'RCH401', r: '05-5140', t: 'C17', dbFlags: 1, alt: 24000, gs: 430, heading: 250, perp: 2, phase: 35 },
+  // small plane that reports no altitude at all (board says "altitude unknown")
+  { hex: 'a6a6a6', flight: 'N9902K', r: 'N9902K', t: 'C175', gs: 95, heading: 300, perp: 6, phase: 5 },
   // on the ground: must be filtered out
   { hex: 'a99999', flight: 'DAL100', r: 'N900DL', t: 'A321', alt: 'ground', gs: 10, heading: 0, perp: 0, phase: 0 },
   // no callsign: must be filtered out
@@ -56,6 +62,7 @@ function positions(config) {
       r: p.r,
       t: p.t,
       category: p.category,
+      dbFlags: p.dbFlags,
       alt_baro: p.alt,
       gs: p.gs,
       track: p.heading,
