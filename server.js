@@ -13,6 +13,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
 
 // ---------------------------------------------------------------- config ----
 const config = Object.assign(
@@ -28,6 +30,7 @@ const config = Object.assign(
     maxAircraft: 5,
     debug: false,
     mockSpeedup: 30,
+    powerPin: null, // PIN for the /power page (turn off / restart). Not set = the page is switched off
     nightMode: null, // e.g. { "start": "23:00", "end": "06:00" } = screen goes black overnight (Pi's local time)
   },
   (() => {
@@ -426,6 +429,50 @@ const MIME = {
   '.jpg': 'image/jpeg',
 };
 
+// ----------------------------------------------------------- power page ----
+// /power is a small page with "Turn off" and "Restart" buttons. It needs powerPin in config.json.
+// Five wrong PINs in a row locks it for one minute.
+let pinFails = 0;
+let pinLockedUntil = 0;
+
+function pinOk(given) {
+  const want = Buffer.from(String(config.powerPin));
+  const got = Buffer.from(String(given || ''));
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+
+function runPower(action) {
+  const cmd = action === 'restart' ? 'reboot' : 'poweroff';
+  if (useMock) { console.log(`[mock] would run: systemctl ${cmd}`); return; }
+  const args = process.getuid && process.getuid() === 0 ? [cmd] : ['-n', 'systemctl', cmd];
+  execFile(args.length === 1 ? 'systemctl' : 'sudo', args, (err) => {
+    if (err) console.error('power command failed:', err.message);
+  });
+}
+
+function handlePower(req, res) {
+  const reply = (code, obj) => {
+    res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(obj));
+  };
+  let body = '';
+  req.on('data', (c) => { body += c; if (body.length > 1024) req.destroy(); });
+  req.on('end', () => {
+    let msg = {};
+    try { msg = JSON.parse(body); } catch (e) { /* treated as empty */ }
+    if (!config.powerPin) return reply(403, { error: 'This page is switched off. Set powerPin in config.json first.' });
+    if (Date.now() < pinLockedUntil) return reply(429, { error: 'Too many wrong PINs. Wait a minute and try again.' });
+    if (!pinOk(msg.pin)) {
+      if (++pinFails >= 5) { pinLockedUntil = Date.now() + 60000; pinFails = 0; }
+      return reply(401, { error: 'That PIN is not right.' });
+    }
+    pinFails = 0;
+    if (msg.action !== 'shutdown' && msg.action !== 'restart') return reply(400, { error: 'Unknown action.' });
+    reply(200, { ok: true });
+    setTimeout(() => runPower(msg.action), 1500); // let the reply reach the page first
+  });
+}
+
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
 
@@ -435,7 +482,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  if (urlPath === '/api/power' && req.method === 'POST') { handlePower(req, res); return; }
+
+  const rel = urlPath === '/' ? 'index.html' : urlPath === '/power' ? 'power.html' : urlPath.replace(/^\/+/, '');
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403).end('forbidden'); // blocks ../ tricks

@@ -15,5 +15,6 @@
     "end": "06:00",
     "style": "dim",
     "brightness": 0.3
-  }
+  },
+  "powerPin": "1234"
 }

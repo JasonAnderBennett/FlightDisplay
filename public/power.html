@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight display power</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #111; color: #eee; font: 20px/1.4 system-ui, sans-serif;
+         display: flex; align-items: center; justify-content: center; padding: 20px; }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  p { margin: 0 0 20px; color: #aaa; }
+  label { display: block; margin-bottom: 8px; }
+  input { width: 100%; font-size: 24px; padding: 14px; border-radius: 10px; border: 2px solid #444; background: #1c1c1c; color: #fff; margin-bottom: 20px; }
+  button { width: 100%; font-size: 22px; padding: 18px; border-radius: 12px; border: 0; margin-bottom: 14px; cursor: pointer; color: #fff; }
+  .off { background: #b3261e; }
+  .restart { background: #2a5db0; }
+  .plain { background: #333; }
+  #msg { min-height: 1.5em; margin-top: 6px; }
+  .bad { color: #ff8a80; }
+  .good { color: #9be39b; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="ask">
+    <h1>Flight display</h1>
+    <p>Turn the display off safely, or restart it. Please don't just unplug it, that can damage it.</p>
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off">
+    <button class="off" id="offBtn">Turn off</button>
+    <button class="restart" id="restartBtn">Restart</button>
+    <div id="msg"></div>
+  </div>
+
+  <div id="sure" hidden>
+    <h1 id="sureTitle"></h1>
+    <p id="sureText"></p>
+    <button id="yesBtn" class="off">Yes, go ahead</button>
+    <button id="noBtn" class="plain">No, go back</button>
+  </div>
+
+  <div id="done" hidden>
+    <h1 id="doneTitle"></h1>
+    <p id="doneText"></p>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let action = null;
+
+const TEXT = {
+  shutdown: {
+    title: 'Turn off the display?',
+    text: 'The screen will go dark. To turn it back on, unplug the power cord and plug it in again.',
+    doneTitle: 'Shutting down',
+    doneText: 'Wait about 20 seconds until the screen is dark and the small green light stops blinking. After that it is safe to unplug.',
+  },
+  restart: {
+    title: 'Restart the display?',
+    text: 'The screen will go dark for about a minute, then the flights will come back on their own.',
+    doneTitle: 'Restarting',
+    doneText: 'The flights will be back in about a minute. You can close this page.',
+  },
+};
+
+function ask(which) {
+  if (!$('pin').value) { $('msg').className = 'bad'; $('msg').textContent = 'Please type the PIN first.'; return; }
+  $('msg').textContent = '';
+  action = which;
+  $('sureTitle').textContent = TEXT[which].title;
+  $('sureText').textContent = TEXT[which].text;
+  $('ask').hidden = true;
+  $('sure').hidden = false;
+}
+
+$('offBtn').onclick = () => ask('shutdown');
+$('restartBtn').onclick = () => ask('restart');
+$('noBtn').onclick = () => { $('sure').hidden = true; $('ask').hidden = false; };
+
+$('yesBtn').onclick = async () => {
+  try {
+    const r = await fetch('/api/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, pin: $('pin').value }),
+    });
+    const j = await r.json();
+    if (!r.ok) {
+      $('sure').hidden = true; $('ask').hidden = false;
+      $('msg').className = 'bad'; $('msg').textContent = j.error || 'Something went wrong.';
+      return;
+    }
+    $('sure').hidden = true; $('done').hidden = false;
+    $('doneTitle').textContent = TEXT[action].doneTitle;
+    $('doneText').textContent = TEXT[action].doneText;
+  } catch (e) {
+    $('sure').hidden = true; $('ask').hidden = false;
+    $('msg').className = 'bad'; $('msg').textContent = 'Could not reach the display. Check that you are on the same Wi-Fi.';
+  }
+};
+</script>
+</body>
+</html>

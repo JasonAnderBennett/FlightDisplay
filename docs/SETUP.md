@@ -163,3 +163,15 @@ Small planes doing practice laps can stay for hours; airliners cross in about 11
 
 Flights with no airline logo get a badge: private plane, private jet (matched by business-jet type codes), helicopter,
 or military (the feed's own military flag, or a well-known US military callsign prefix such as RCH or SAM).
+
+## 6. Turn off and restart from a phone
+
+Add a PIN to `config.json` (any digits you like):
+
+```
+"powerPin": "1234"
+```
+
+Restart the service, then open `http://flightpi.local:8080/power` on any phone or computer on the same Wi-Fi. Type the PIN, choose Turn off or Restart, and confirm. Turn off waits for the Pi to shut down safely, so the power cord can be unplugged about 20 seconds later. Without `powerPin` the page is switched off. Five wrong PINs in a row lock it for a minute.
+
+The service must run as a user that can use `sudo` without a password (the default `admin` user on Raspberry Pi OS can), or as root.
